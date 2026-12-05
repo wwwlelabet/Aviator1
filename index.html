@@ -32,7 +32,7 @@
             position: relative;
         }
 
-        /* 1. Initial SPRIBE Splash Screen */
+        /* 1. Initial SPRIBE Splash Screen (Auto-dismisses cleanly) */
         .splash-overlay {
             position: fixed;
             inset: 0;
@@ -43,7 +43,15 @@
             justify-content: center;
             align-items: center;
             gap: 14px;
-            transition: opacity 0.4s ease;
+            opacity: 1;
+            transition: opacity 0.35s ease;
+            cursor: pointer;
+        }
+
+        .splash-overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+            display: none !important;
         }
 
         .splash-powered {
@@ -862,8 +870,8 @@
 </head>
 <body>
 
-<!-- 1. SPRIBE Splash Screen -->
-<div class="splash-overlay" id="splashOverlay">
+<!-- 1. SPRIBE Splash Screen (Auto-hides cleanly + tap fallback) -->
+<div class="splash-overlay" id="splashOverlay" onclick="dismissSplash()">
     <div class="splash-powered">POWERED BY</div>
     <div class="splash-logo-row">
         <div class="spribe-dots-icon">
@@ -1067,6 +1075,24 @@
 
 <script>
     // =========================================================================
+    // 0. Guaranteed Splash Screen Dismissal & App Boot
+    // =========================================================================
+    let appInitialized = false;
+
+    function dismissSplash() {
+        const splash = document.getElementById('splashOverlay');
+        if (splash && !splash.classList.contains('hidden')) {
+            splash.style.opacity = '0';
+            setTimeout(() => {
+                splash.classList.add('hidden');
+            }, 350);
+        }
+    }
+
+    // Immediate timer outside DOMContentLoaded so it never hangs
+    setTimeout(dismissSplash, 1400);
+
+    // =========================================================================
     // 1. Clean Pure Tone Aviator Audio Engine
     // =========================================================================
     const AudioContext = window.AudioContext || window.webkitAudioContext;
@@ -1078,7 +1104,7 @@
     let soundEnabled = true;
 
     function initAudio() {
-        if (!audioCtx) {
+        if (!audioCtx && AudioContext) {
             audioCtx = new AudioContext();
 
             const cleanFilter = audioCtx.createBiquadFilter();
@@ -1118,12 +1144,13 @@
             cleanFilter.connect(compressor);
             compressor.connect(audioCtx.destination);
         }
-        if (audioCtx.state === 'suspended') {
+        if (audioCtx && audioCtx.state === 'suspended') {
             audioCtx.resume();
         }
     }
 
     function unlockAndStartMusic() {
+        dismissSplash();
         initAudio();
         if (audioCtx && audioCtx.state === 'suspended') {
             audioCtx.resume();
@@ -1567,12 +1594,11 @@
 
     function resizeCanvas() {
         if (canvas.parentElement) {
-            canvas.width = canvas.parentElement.clientWidth;
-            canvas.height = canvas.parentElement.clientHeight;
+            canvas.width = canvas.parentElement.clientWidth || 380;
+            canvas.height = canvas.parentElement.clientHeight || 255;
         }
     }
     window.addEventListener('resize', resizeCanvas);
-    resizeCanvas();
 
     function updateBalanceUI() {
         document.getElementById('balanceDisplay').innerText = balance.toFixed(2) + ' ETB';
@@ -1665,7 +1691,7 @@
         return Math.max(1.02, (1 / (1 - r)) * 0.96);
     }
 
-    function drawPlaneAndCurve(elapsedSec, currentMult) {
+    function drawPlaneAndCurve(elapsedSec) {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
 
         const startX = 12;
@@ -1673,18 +1699,18 @@
         const maxX = canvas.width - 108;
         const maxY = 62;
 
-        // Fast, energetic takeoff and climb right from the ground (reaches peak smoothly in ~3.2s)
-        const progressRatio = Math.min(Math.max(elapsedSec / 3.2, 0), 1.0);
+        // Fast, energetic takeoff and climb right from the ground (reaches peak smoothly in ~2.2s)
+        const progressRatio = Math.min(Math.max(elapsedSec / 2.2, 0), 1.0);
 
         const baseEndX = startX + (maxX - startX) * progressRatio;
-        const baseEndY = startY - (startY - maxY) * Math.pow(progressRatio, 1.15);
+        const baseEndY = startY - (startY - maxY) * Math.pow(progressRatio, 1.08);
 
         // Gentle vertical hover wave once the plane reaches the upper-right peak
         let hoverY = 0;
         if (progressRatio >= 0.98) {
-            const strength = Math.min((elapsedSec - 3.2) / 0.8, 1);
+            const strength = Math.min((elapsedSec - 2.2) / 0.8, 1);
             if (strength > 0) {
-                hoverY = (1 - Math.cos((elapsedSec - 3.2) * 1.6)) * 12 * strength;
+                hoverY = (1 - Math.cos((elapsedSec - 2.2) * 1.6)) * 12 * strength;
             }
         }
 
@@ -1804,7 +1830,7 @@
             }
         } else if (gameState === 'FLYING') {
             const elapsedSec = (now - phaseStartTime) / 1000;
-            // 2x slower, clear and legible multiplier counting (0.070 / 2 = 0.035)
+            // 2x slower, clear and legible multiplier counting (0.035)
             multiplier = Math.pow(Math.E, 0.035 * elapsedSec);
 
             if (multiplier >= crashPoint) {
@@ -1812,7 +1838,7 @@
                 enterCrashedState(now);
             } else {
                 multText.innerText = multiplier.toFixed(2) + 'x';
-                drawPlaneAndCurve(elapsedSec, multiplier);
+                drawPlaneAndCurve(elapsedSec);
                 updateSimulatedUsersCashouts(multiplier);
 
                 [1, 2].forEach(slot => {
@@ -1829,24 +1855,23 @@
         requestAnimationFrame(gameEngineLoop);
     }
 
-    window.addEventListener('DOMContentLoaded', () => {
+    function bootApp() {
+        if (appInitialized) return;
+        appInitialized = true;
         resizeCanvas();
         updateBalanceUI();
         renderHistoryUI();
         const startNow = performance.now();
         enterWaitingState(startNow);
         requestAnimationFrame(gameEngineLoop);
+        setTimeout(dismissSplash, 1400);
+    }
 
-        setTimeout(() => {
-            const splash = document.getElementById('splashOverlay');
-            if (splash) {
-                splash.style.opacity = '0';
-                setTimeout(() => {
-                    splash.style.display = 'none';
-                }, 400);
-            }
-        }, 1600);
-    });
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', bootApp);
+    } else {
+        bootApp();
+    }
 </script>
 
 </body>
